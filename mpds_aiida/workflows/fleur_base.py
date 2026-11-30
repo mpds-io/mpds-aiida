@@ -173,7 +173,11 @@ class MPDSFleurWorkChain(WorkChain):
         try:
             best_pk = opt_workchain.outputs.result_node_pk.value
             best_calc = load_node(best_pk)
-            optimized_structure = best_calc.inputs.structure
+            if self.ctx.calculator_type == "relax":
+                # The relaxed coordinates are an output; scf.structure is the input candidate.
+                optimized_structure = best_calc.outputs.optimized_structure
+            else:
+                optimized_structure = best_calc.inputs.structure
         except Exception as exc:
             self.report(f"Could not extract optimized structure: {exc}")
             return self.exit_codes.ERROR_OPTIMIZATION_FAILED
