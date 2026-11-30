@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 
 from aiida.engine import ExitCode, ToContext, WorkChain, if_
@@ -218,6 +219,34 @@ class MPDSAbacusWorkChain(WorkChain):
             optimized_structure = opt_workchain.outputs.structure
         except Exception as exc:
             self.report(f"Could not extract optimized structure: {exc}")
+            return self.exit_codes.ERROR_OPTIMIZATION_FAILED
+
+        try:
+            repository = optimized_structure.creator.outputs.retrieved.base.repository
+            filename = f"running_{self.ctx.calculation}.log"
+            logs = [
+                str(root / filename)
+                for root, _, files in repository.walk()
+                if filename in files
+            ]
+            if len(logs) != 1:
+                raise ValueError(f"Expected one {filename}, found {len(logs)}")
+            log = repository.get_object_content(logs[0])
+        except (AttributeError, OSError, ValueError) as exc:
+            self.report(f"Could not verify ABACUS relaxation convergence: {exc}")
+            return self.exit_codes.ERROR_OPTIMIZATION_FAILED
+
+        final_session = re.split(r"(?m)^[ \t]*ABACUS v[^\n]*$", log)[-1]
+        outcomes = re.findall(
+            r"^[ \t]*(Relaxation is converged!|Relaxation converged in [^\n]+"
+            r"|Relaxation is not converged[^\n]*|Relaxation stopped after [^\n]+)",
+            final_session,
+            flags=re.MULTILINE,
+        )
+        if not outcomes or not outcomes[-1].startswith(
+            ("Relaxation is converged!", "Relaxation converged in ")
+        ):
+            self.report("ABACUS did not report a converged relaxation")
             return self.exit_codes.ERROR_OPTIMIZATION_FAILED
 
         self.ctx.optimized_structure = optimized_structure

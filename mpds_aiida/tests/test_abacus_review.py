@@ -1,3 +1,4 @@
+from pathlib import PurePosixPath
 from types import SimpleNamespace as NS
 
 import pytest
@@ -45,6 +46,54 @@ def test_scf_inspection(monkeypatch, finished, log, error):
     else:
         assert result is None
         assert outputs == [("output_scf", misc)]
+
+
+@pytest.mark.parametrize(
+    ("directory", "log", "converged"),
+    [
+        (".", "Relaxation is converged!", True),
+        ("OUT.aiida", "Relaxation converged in 8 step(s).", True),
+        (".", "Relaxation is not converged after reaching relax_nmax!", False),
+        (".", "New cell symmetry cannot preserve the existing k-star.", False),
+        (".", "Relaxation is converged!\nABACUS v3.11.0\n", False),
+        (".", None, False),
+    ],
+)
+def test_optimization_requires_convergence_in_final_log(directory, log, converged):
+    folder = PurePosixPath(directory)
+    filename = "running_cell-relax.log"
+
+    def read_log(path):
+        assert path == str(folder / filename)
+        return log
+
+    repository = NS(
+        walk=lambda: [(folder, [], [filename] if log is not None else [])],
+        get_object_content=read_log,
+    )
+    structure = NS(creator=NS(outputs=NS(retrieved=NS(base=NS(repository=repository)))))
+    outputs = {}
+    process = NS(
+        ctx=NS(
+            optimize=True,
+            calculation="cell-relax",
+            optimization=NS(is_finished_ok=True, outputs=NS(structure=structure)),
+        ),
+        exit_codes=base.MPDSAbacusWorkChain.exit_codes,
+        out=outputs.__setitem__,
+        report=lambda message: None,
+    )
+
+    result = base.MPDSAbacusWorkChain.inspect_optimization(process)
+
+    if converged:
+        assert result is None
+        assert process.ctx.optimized_structure is structure
+        assert outputs == {"optimized_structure": structure}
+    else:
+        assert result == process.exit_codes.ERROR_OPTIMIZATION_FAILED
+        assert not hasattr(process.ctx, "optimized_structure")
+        assert not outputs
 
 
 def test_scf_submission_uses_base_builder(monkeypatch, tmp_path):
