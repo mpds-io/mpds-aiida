@@ -45,7 +45,6 @@ dependencies = [
     "aiida-fleur >= 2.0.0",
     "aiida-core < 2.9.0",
     "aiida_crystal_dft",
-    "aiida-abacus",
     "mpds_client",
     "aiida-reoptimize @ git+https://github.com/mpds-io/aiida-reoptimize"
 ]

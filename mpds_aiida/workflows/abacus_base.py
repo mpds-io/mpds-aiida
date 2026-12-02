@@ -16,9 +16,11 @@ from aiida.orm import (
 from aiida_abacus.workflows.base import AbacusBaseWorkChain
 from aiida_abacus.workflows.relax import AbacusRelaxWorkChain
 from aiida_crystal_dft.utils import recursive_update
+from spglib import get_symmetry_dataset
 
 from ..abacus_forces import read_scf_log, scf_has_converged
 from ..common import get_template
+from ..spacegroups import sg_to_crystal_system
 from .abacus_phonopy import PhonopyAbacusWorkChain
 
 
@@ -257,6 +259,32 @@ class MPDSAbacusWorkChain(WorkChain):
 
         phonon_params = self.ctx.config["calculations"]["phonons"]["parameters"]
         engine_options = self.ctx.config["options"]
+        supercell_matrix = phonon_params["supercell_matrix"]
+        phonon_overrides = (
+            self.inputs.workchain_options.get_dict()
+            .get("calculations", {})
+            .get("phonons", {})
+            .get("parameters", {})
+        )
+        if (
+            "hexagonal_supercell_matrix" in phonon_params
+            and "supercell_matrix" not in phonon_overrides
+        ):
+            atoms = optimized_structure.get_ase()
+            symmetry = get_symmetry_dataset(
+                (atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers),
+                symprec=1e-5,
+            )
+            space_group = (
+                symmetry["number"]
+                if isinstance(symmetry, dict)
+                else getattr(symmetry, "number", None)
+            )
+            if space_group is None or sg_to_crystal_system(space_group) in (
+                "hexagonal",
+                "trigonal",
+            ):
+                supercell_matrix = phonon_params["hexagonal_supercell_matrix"]
 
         phonopy_parameters = {
             key.upper(): value
@@ -271,7 +299,7 @@ class MPDSAbacusWorkChain(WorkChain):
 
         inputs = {
             "structure": optimized_structure,
-            "supercell_matrix": List(list=phonon_params["supercell_matrix"]),
+            "supercell_matrix": List(list=supercell_matrix),
             "abacus_parameters": Dict(dict={"input": scf_input}),
             "code": Str(self.ctx.codes["abacus"]),
             "phonopy": {

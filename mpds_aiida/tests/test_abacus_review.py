@@ -1,10 +1,16 @@
+from importlib import import_module
 from pathlib import PurePosixPath
 from types import SimpleNamespace as NS
 
 import pytest
 from ase import Atoms
-from mpds_aiida.workflows import abacus_base as base
-from mpds_aiida.workflows.abacus_mpds import matches_composition
+from ase.build import bulk
+from ase.cell import Cell
+
+from mpds_aiida import structure_utils
+
+pytest.importorskip("aiida_abacus")
+base = import_module("mpds_aiida.workflows.abacus_base")
 
 
 @pytest.mark.parametrize(
@@ -12,7 +18,7 @@ from mpds_aiida.workflows.abacus_mpds import matches_composition
     [("Ca4O12Ti4", True), ("Ca4O11Ti4", False), ("Ca8O24Ti8", True), ("CaTiO3", True)],
 )
 def test_actual_composition(formula, expected):
-    assert matches_composition(Atoms(formula), "CaTiO3") is expected
+    assert structure_utils.matches_composition(Atoms(formula), "CaTiO3") is expected
 
 
 @pytest.mark.parametrize("phonons,expected", [(False, True), (True, False)])
@@ -149,7 +155,6 @@ def test_scf_submission_uses_base_builder(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("valid", [False, True])
 def test_geometry_filters_before_selecting(monkeypatch, valid):
-    import aiida.plugins
     from mpds_aiida.workflows import abacus_mpds as module
 
     wrong = Atoms("Ca4O11Ti4", cell=[5, 5, 5])
@@ -160,14 +165,73 @@ def test_geometry_filters_before_selecting(monkeypatch, valid):
         compile_crystal=lambda line, **kwargs: line,
     )
     monkeypatch.setenv("MPDS_KEY", "test")
-    monkeypatch.setattr(module, "MPDSDataRetrieval", lambda **kwargs: client)
-    monkeypatch.setattr(aiida.plugins, "DataFactory", lambda name: lambda ase: ase)
+    monkeypatch.setattr(structure_utils, "MPDSDataRetrieval", lambda **kwargs: client)
+    monkeypatch.setattr(structure_utils, "DataFactory", lambda name: lambda ase: ase)
     process = NS(
         inputs=NS(mpds_query=NS(get_dict=lambda: {"formulae": "CaTiO3", "sgs": 62})),
         exit_codes=module.MPDSAbacusStructureWorkChain.exit_codes,
+        report=lambda message: None,
     )
     result = module.MPDSAbacusStructureWorkChain.get_geometry(process)
     if valid:
         assert result is right
     else:
         assert result == process.exit_codes.ERROR_COMPOSITION_MISMATCH
+
+
+@pytest.mark.parametrize(
+    "crystal,override,expected",
+    [
+        ("fcc", False, "general"),
+        ("hcp", False, "hexagonal"),
+        ("trigonal", False, "hexagonal"),
+        ("hcp", True, "custom"),
+    ],
+)
+def test_phonon_supercell_selection(monkeypatch, crystal, override, expected):
+    matrices = {
+        "general": [[1, 1, 0], [-1, 1, 0], [0, 0, 2]],
+        "hexagonal": [[2, 0, 0], [0, 2, 0], [0, 0, 2]],
+        "custom": [[3, 0, 0], [0, 3, 0], [0, 0, 1]],
+    }
+    parameters = {
+        "supercell_matrix": matrices["custom" if override else "general"],
+        "hexagonal_supercell_matrix": matrices["hexagonal"],
+    }
+    overrides = (
+        {
+            "calculations": {
+                "phonons": {"parameters": {"supercell_matrix": matrices["custom"]}}
+            }
+        }
+        if override
+        else {}
+    )
+    atoms = (
+        Atoms("Ti", cell=Cell.fromcellpar([3, 3, 3, 75, 75, 75]), pbc=True)
+        if crystal == "trigonal"
+        else bulk("Ti", crystal, a=3)
+    )
+    process = NS(
+        inputs=NS(workchain_options=NS(get_dict=lambda: overrides)),
+        ctx=NS(
+            optimized_structure=NS(get_ase=lambda: atoms),
+            config={
+                "calculations": {"phonons": {"parameters": parameters}},
+                "options": {},
+            },
+            codes={"abacus": "abacus@yascheduler", "phonopy": "phonopy@local_machine"},
+            phase_label="Ti",
+            options_run={},
+        ),
+    )
+    monkeypatch.setattr(base, "Dict", lambda *, dict: dict)
+    monkeypatch.setattr(base, "List", lambda *, list: list)
+    monkeypatch.setattr(base, "Str", str)
+    monkeypatch.setattr(base, "load_code", str)
+    submitted = {}
+    process.submit = lambda workflow, **inputs: submitted.update(inputs)
+
+    base.MPDSAbacusWorkChain.run_phonons(process)
+
+    assert submitted["supercell_matrix"] == matrices[expected]

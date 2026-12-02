@@ -1,12 +1,25 @@
 """Unit tests for the ABACUS engine workchains (no AiiDA profile needed)."""
 
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def abacus_plugin():
+    pytest.importorskip("aiida_abacus")
+
 
 def test_abacus_template():
     from mpds_aiida.common import get_template
 
-    tpl = get_template("abacus_default.yml")
+    templates = Path(__file__).resolve().parents[1] / "calc_templates"
+    tpl = get_template(templates / "abacus_default.yml")
 
-    assert set(tpl["codes"]) == {"abacus", "phonopy"}
+    assert tpl["codes"] == {
+        "abacus": "abacus-mpdsbsl-fixed@yascheduler",
+        "phonopy": "phonopy@local_machine",
+    }
     assert "options" in tpl
     assert "default" in tpl
     assert "calculations" in tpl
@@ -16,6 +29,10 @@ def test_abacus_template():
         assert key in options, f"missing options key: {key}"
     assert options["calculation"] in ("scf", "relax", "cell-relax")
     assert len(options["kpoints"]) == 3
+    assert options["pseudo_family"] == "MPDSBSL_FIXED"
+    assert options["run"] == {
+        "resources": {"num_machines": 1, "num_mpiprocs_per_machine": 1}
+    }
 
     scf_input = tpl["default"]["scf"]["input"]
     assert scf_input["basis_type"] in ("pw", "lcao")
@@ -23,12 +40,15 @@ def test_abacus_template():
     assert "scf_thr" in scf_input
 
     phonon_params = tpl["calculations"]["phonons"]["parameters"]
-    supercell_matrix = phonon_params["supercell_matrix"]
-    assert len(supercell_matrix) == 3
-    assert all(len(row) == 3 for row in supercell_matrix)
+    assert phonon_params["supercell_matrix"] == [[1, 1, 0], [-1, 1, 0], [0, 0, 2]]
+    assert phonon_params["hexagonal_supercell_matrix"] == [
+        [2, 0, 0],
+        [0, 2, 0],
+        [0, 0, 2],
+    ]
 
 
-def test_mpds_abacus_workchain_spec():
+def test_mpds_abacus_workchain_spec(abacus_plugin):
     from mpds_aiida.workflows.abacus_base import MPDSAbacusWorkChain
 
     spec = MPDSAbacusWorkChain.spec()
@@ -45,7 +65,7 @@ def test_mpds_abacus_workchain_spec():
     assert "output_phonopy" in spec.outputs
 
 
-def test_mpds_abacus_structure_workchain_spec():
+def test_mpds_abacus_structure_workchain_spec(abacus_plugin):
     from mpds_aiida.workflows.abacus_mpds import MPDSAbacusStructureWorkChain
 
     spec = MPDSAbacusStructureWorkChain.spec()
@@ -63,7 +83,7 @@ def test_mpds_abacus_structure_workchain_spec():
         assert code in spec.exit_codes
 
 
-def test_abacus_forces_workchain_spec():
+def test_abacus_forces_workchain_spec(abacus_plugin):
     from mpds_aiida.workflows.abacus_phonopy import AbacusForcesWorkChain
 
     spec = AbacusForcesWorkChain.spec()
@@ -87,7 +107,7 @@ def test_abacus_forces_workchain_spec():
     assert "forces" in spec.outputs
 
 
-def test_phonopy_abacus_workchain_spec():
+def test_phonopy_abacus_workchain_spec(abacus_plugin):
     from mpds_aiida.workflows.abacus_phonopy import PhonopyAbacusWorkChain
 
     spec = PhonopyAbacusWorkChain.spec()
@@ -111,7 +131,7 @@ def test_phonopy_abacus_workchain_spec():
     assert "phonopy_data" in spec.outputs
 
 
-def test_forces_parameters_forced_scf():
+def test_forces_parameters_forced_scf(abacus_plugin):
     """The forces workchain must run scf with cal_force, regardless of the template."""
     from mpds_aiida.workflows.abacus_phonopy import AbacusForcesWorkChain
 
