@@ -1,0 +1,2 @@
+# ABACUS 3.11 output parsing, STRU_FINAL and flat_output support.
+aiida-abacus @ git+ssh://git@ssh.bitbucket.org/tilde-mi/aiida-penteract.git@3f475fd2acb95a2f613eaa804b0849306f9eac71

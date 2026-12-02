@@ -121,3 +121,19 @@ Please, report any issues in the respective repositories: [aiida-crystal-dft](ht
 The Google Cloud machines need first to be prepared via the web-browser SSH console (note `sudo -i`). The file `/etc/ssh/sshd_config` should be changed to allow `root` user to log in.
 
 The Amazon EC2 machines need first to be accessed with the `admin` user (note `sudo -i`). Then the file `/root/.ssh/authorized_keys` needs to be cleaned to allow `root` user to log in.
+
+For ABACUS deployments, install the tested plugin revision after the project.
+The internal Bitbucket fork requires SSH access.
+
+```shell
+pip install -r deploy/requirements-abacus.txt
+```
+
+This pins the fork with ABACUS 3.11 parsing, STRU_FINAL and flat_output support.
+The default template uses `abacus-mpdsbsl-fixed@yascheduler` and the AiiDA
+pseudopotential family `MPDSBSL_FIXED`. Configure the matching pseudopotentials
+in the yascheduler engine, or override the code and family for your deployment.
+Point `config_file` to the updated template or update your copy in
+`~/.aiida/mpds_aiida/`.
+The template uses a diagonal supercell for hexagonal and trigonal structures.
+An explicit `supercell_matrix` workflow override takes precedence.
