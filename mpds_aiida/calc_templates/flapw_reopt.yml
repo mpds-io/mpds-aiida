@@ -1,0 +1,32 @@
+codes:
+  fleur: fleur@yascheduler
+  inpgen: inpgen@local_machine
+options:
+  need_phonons: false
+  optimize_structure: true
+  optimizer: "CG"
+  calculator: "scf"
+itmax: 25
+default:
+  scf:
+    wf_parameters:
+      fleur_runmax: 2
+      itmax_per_run: 25
+      mode: "energy"
+      energy_converged: 0.001
+      density_converged: 0.0001
+      inpxml_changes:
+        - - "set_inpchanges"
+          - changes:
+              imix: "Anderson"
+              alpha: 0.15
+              maxIterBroyd: 99
+calculations:
+  optimize:
+    parameters:
+      algorithm_settings:
+        tolerance: 0.05
+        delta: 0.01
+        max_step: 0.1
+        learning_rate: 0.01
+        lr_max: 0.15

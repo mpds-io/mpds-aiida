@@ -1,0 +1,41 @@
+codes:
+  fleur: fleur@yascheduler
+  inpgen: inpgen@local_machine
+  phonopy: phonopy@local_machine
+options:
+  need_phonons: true
+  optimize_structure: true
+  optimizer: "CG"
+  calculator: "relax"
+  itmax: 15
+default:
+  scf:
+    wf_parameters:
+      fleur_runmax: 10
+      itmax_per_run: 15
+      mode: "energy"
+    calculation_parameters:
+      kmax: 2.5
+      gmax: 7.0
+      gmaxxc: 8.0
+  relax:
+    wf_parameters:
+      force_criterion: 0.01
+      relax_iter: 8
+    scf:
+      wf_parameters:
+        fleur_runmax: 10
+        itmax_per_run: 15
+        mode: "force"
+      calculation_parameters:
+        kmax: 2.5
+        gmax: 7.0
+        gmaxxc: 8.0
+calculations:
+  optimize:
+    parameters:
+      algorithm_settings:
+        tolerance: 0.7
+  phonons:
+    parameters:
+      supercell_matrix: [[1, 1, 0], [-1, 1, 0], [0, 0, 2]]

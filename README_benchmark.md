@@ -65,6 +65,43 @@ mpds-benchmark SrTiO3/221 --engine pcrystal --template custom.yml
 mpds-benchmark SrTiO3/221 --absolidix-url http://localhost:7050
 ```
 
+### Multi-step AiiDA workflows via absolidix
+
+The absolidix backend also exposes multi-step AiiDA WorkChains (e.g. CRYSTAL
+opt→Seebeck, FLEUR SCF→DOS→Seebeck) through the same `/calculations/create`
+endpoint. These are launched with `engine=workflow+<WfType>` and
+`workflow=workflow`, and report per-step progress over the BFF SSE channel.
+
+Example — launch `MPDSCrystalSeebeckWorkChain` (optimize → Seebeck) from a
+stored structure datasource, via `curl`:
+
+```bash
+curl -X POST http://localhost:7050/calculations/create \
+  -H "Key: <api-key>" \
+  -d "uuid=<structure-datasource-uuid>" \
+  -d "engine=workflow+crystal_mpds_seebeck" \
+  -d "workflow=workflow" \
+  -d 'input={"properties_code": "properties@yascheduler"}'
+```
+
+Example — from an MPDS query (no stored structure needed):
+
+```bash
+curl -X POST http://localhost:7050/calculations/create \
+  -H "Key: <api-key>" \
+  -d "uuid=<any-datasource-uuid>" \
+  -d "engine=workflow+crystal_mpds_seebeck" \
+  -d "workflow=workflow" \
+  -d 'input={"properties_code": "properties@yascheduler", "mpds_query": {"formulae": "SrTiO3", "sgs": 221}}'
+```
+
+See the absolidix backend README ("Multi-step AiiDA workflows" section) for
+the full `WfType` table, the per-step progress mechanism (Postgres trigger +
+`LISTEN/NOTIFY`), and output harvesting. The `mpds-benchmark` CLI itself does
+not yet expose a `--engine workflow+*` mode; multi-step workflows are launched
+via the absolidix `/calculations/create` endpoint directly (as above) or via
+the BFF `/v0/calculations` REST route.
+
 ## CLI options
 
 | Option | Default | Description |
