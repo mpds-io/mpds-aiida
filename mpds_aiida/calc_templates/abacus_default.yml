@@ -1,5 +1,5 @@
 codes:
-  abacus: abacus-mpdsbsl-fixed@yascheduler
+  abacus: abacus@yascheduler
   phonopy: phonopy@local_machine
 
 options:

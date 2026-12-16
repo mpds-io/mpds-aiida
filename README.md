@@ -130,7 +130,7 @@ pip install -r deploy/requirements-abacus.txt
 ```
 
 This pins the fork with ABACUS 3.11 parsing, STRU_FINAL and flat_output support.
-The default template uses `abacus-mpdsbsl-fixed@yascheduler` and the AiiDA
+The default template uses `abacus@yascheduler` and the AiiDA
 pseudopotential family `MPDSBSL_FIXED`. Configure the matching pseudopotentials
 in the yascheduler engine, or override the code and family for your deployment.
 Point `config_file` to the updated template or update your copy in

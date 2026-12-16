@@ -17,7 +17,7 @@ def test_abacus_template():
     tpl = get_template(templates / "abacus_default.yml")
 
     assert tpl["codes"] == {
-        "abacus": "abacus-mpdsbsl-fixed@yascheduler",
+        "abacus": "abacus@yascheduler",
         "phonopy": "phonopy@local_machine",
     }
     assert "options" in tpl
