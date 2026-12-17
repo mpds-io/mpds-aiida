@@ -136,9 +136,11 @@ class MPDSFleurWorkChain(WorkChain):
             .get("algorithm_settings", {})
         )
 
+        # Keep the legacy top-level override for existing submissions.
+        itmax = self.ctx.config.get("itmax", self.ctx.config["options"].get("itmax", 100))
         optimizer_inputs = {
             "structure": self.ctx.structure,
-            "itmax": self.ctx.config.get("itmax", Int(100)),
+            "itmax": Int(itmax),
             "parameters": Dict(
                 dict={
                     "initial_parameters": self.ctx.initial_parameters,
