@@ -27,6 +27,10 @@ from aiida_reoptimize.structure.magmoms_utils import (
 )
 from ase.units import Bohr, Hartree
 
+# Production-safety gates for retry_scf_with_denser_kmesh w.r.t. zone folding
+MAX_DENSER_RETRY_ATOMS = 20
+MAX_DENSER_RETRY_KPOINTS = 64
+
 HARTREE_PER_BOHR_TO_EV_PER_ANGSTROM = Hartree / Bohr  # 27.211386245988 / 0.529177210903
 
 
@@ -210,6 +214,68 @@ class FleurForcesWorkChain(WorkChain):
         if "structure" in self.inputs and "fleurinp" not in self.inputs:
             inputs["structure"] = self.inputs.structure
 
+        # Pristine supercell k-mesh sanity (same reasoning as the
+        # displaced-cell scaling in run_forces): the pristine supercell
+        # SCF runs on the supercell structure, where inpgen heuristics
+        # pick a primitive-class mesh
+        if "structure" in inputs and "fleurinp" not in inputs:
+            try:
+                from aiida_fleur.data.fleurinp import FleurinpData  # noqa
+            except ImportError:
+                FleurinpData = None
+            try:
+                sm = self.inputs.supercell_matrix.get_list()
+                fx = abs(sm[0][0]) or 1
+                fy = abs(sm[1][1]) or 1
+                fz = abs(sm[2][2]) or 1
+                if (fx, fy, fz) != (1, 1, 1):
+                    # generate inpgen input for the supercell then scale it down
+                    structure = inputs["structure"]
+                    atoms = structure.get_ase()
+                    fleur_setup = Fleur_setup(atoms)
+                    err = fleur_setup.validate()
+                    if not err:
+                        xml_input = fleur_setup.get_input_setup(label="pristine")
+                        fleur_inp_data = convert_xml_to_FleurInpData(xml_input)
+                        bx, by, bz = _get_kpoint_mesh_dims(
+                            fleur_inp_data.get_content("inp.xml")
+                        )
+                        nx = max(1, -(-bx // fx))
+                        ny = max(1, -(-by // fy))
+                        nz = max(1, -(-bz // fz))
+                        if (nx, ny, nz) != (bx, by, bz):
+                            self.report(
+                                f"Pristine supercell k-mesh scaled by "
+                                f"({fx},{fy},{fz}): inpgen {bx}x{by}x{bz} -> "
+                                f"{nx}x{ny}x{nz} ({nx * ny * nz} unreduced "
+                                f"points)"
+                            )
+                            raw_points = [
+                                [i / nx, j / ny, k / nz]
+                                for i in range(nx)
+                                for j in range(ny)
+                                for k in range(nz)
+                            ]
+                            weights = [1.0 / len(raw_points)] * len(raw_points)
+                            kpoints = KpointsData()
+                            kpoints.set_cell_from_structure(structure)
+                            kpoints.set_kpoints(
+                                raw_points, cartesian=False, weights=weights
+                            )
+                            kpoints.store()
+                            mod = FleurinpModifier(fleur_inp_data)
+                            mod.set_kpointsdata(
+                                kpoints,
+                                name="pristine_scaled_mesh",
+                                switch=True,
+                                kpoint_type="mesh",
+                            )
+                            inputs["fleurinp"] = mod.freeze()
+                            # keep structure out: fleurinp takes precedence
+                            inputs.pop("structure", None)
+            except Exception as err:
+                self.report(f"pristine k-mesh scaling skipped ({err})")
+
         future = self.submit(FleurScfWorkChain, **inputs)
         return ToContext(scf_wc=future)
 
@@ -274,6 +340,21 @@ class FleurForcesWorkChain(WorkChain):
         old_fleurinp = failed_wc.outputs.fleurinp
         remote_folder = failed_wc.outputs.last_calc.remote_folder
 
+        # Gate 1: cell size. Densifying k-points only makes sense for
+        # primitive or small cells where BZ sampling limits convergence
+        try:
+            n_sites = len(old_fleurinp.get_structuredata().sites)
+        except Exception:
+            n_sites = None
+        if n_sites is not None and n_sites > MAX_DENSER_RETRY_ATOMS:
+            self.report(
+                f"SCF cell has {n_sites} atoms (> {MAX_DENSER_RETRY_ATOMS}): "
+                f"supercell-scale cell; densifying the k-mesh is physically "
+                f"inappropriate (zone folding) and its unreduced k-point "
+                f"pool is a memory hazard. Skipping the denser-k-mesh retry."
+            )
+            return
+
         cur_nx, cur_ny, cur_nz = _get_kpoint_mesh_dims(
             old_fleurinp.get_content("inp.xml")
         )
@@ -282,6 +363,17 @@ class FleurForcesWorkChain(WorkChain):
             f"k-point mesh {[cur_nx, cur_ny, cur_nz]} -> {[nx, ny, nz]} "
             f"({nx * ny * nz} unreduced points)"
         )
+
+        # Gate 2: absolute cap on the unreduced k-point count, so a large
+        # base mesh cannot explode into an unbounded pool even for
+        # small-cell retries.
+        if nx * ny * nz > MAX_DENSER_RETRY_KPOINTS:
+            self.report(
+                f"Denser mesh would hold {nx * ny * nz} unreduced k-points "
+                f"(> {MAX_DENSER_RETRY_KPOINTS}); memory-prohibitively "
+                f"large. Skipping the denser-k-mesh retry."
+            )
+            return
 
         raw_points = [
             [i / nx, j / ny, k / nz]
@@ -660,7 +752,9 @@ class PhonopyFleurWorkChain(PhonopyWorkChain):
                 xml_input = fleur_setup.get_input_setup(label="Fe_fcc")
                 fleur_inp_data = convert_xml_to_FleurInpData(xml_input)
 
-                # Override k-point mesh if kpoints_mesh is specified
+                # Supercell k-mesh sanity (phonopy convention):
+                # sees the supercell as an ordinary (large) cell and
+                # picks a mesh as if it would be primitive
                 if "kpoints_mesh" in self.inputs and self.inputs.kpoints_mesh:
                     mesh = self.inputs.kpoints_mesh.get_list()
                     nx, ny, nz = int(mesh[0]), int(mesh[1]), int(mesh[2])
@@ -689,6 +783,56 @@ class PhonopyFleurWorkChain(PhonopyWorkChain):
                         kpoint_type="mesh",
                     )
                     fleur_inp_data = mod.freeze()
+
+                else:
+                    # No explicit mesh: scale inpgen choice down by the
+                    # supercell diagonal (min 1), keeping the BZ sampling
+                    # equivalent to the primitive cell's
+                    try:
+                        sm = self.inputs.supercell_matrix.get_list()
+                        fx = abs(sm[0][0]) or 1
+                        fy = abs(sm[1][1]) or 1
+                        fz = abs(sm[2][2]) or 1
+                        bx, by, bz = _get_kpoint_mesh_dims(
+                            fleur_inp_data.get_content("inp.xml")
+                        )
+                        nx = max(1, -(-bx // fx))
+                        ny = max(1, -(-by // fy))
+                        nz = max(1, -(-bz // fz))
+                        if (nx, ny, nz) != (bx, by, bz):
+                            self.report(
+                                f"Supercell k-mesh scaled by ({fx},{fy},{fz}): "
+                                f"inpgen {bx}x{by}x{bz} -> {nx}x{ny}x{nz} "
+                                f"({nx * ny * nz} unreduced points); pass "
+                                f"kpoints_mesh to override"
+                            )
+                            raw_points = [
+                                [i / nx, j / ny, k / nz]
+                                for i in range(nx)
+                                for j in range(ny)
+                                for k in range(nz)
+                            ]
+                            weights = [1.0 / len(raw_points)] * len(raw_points)
+                            kpoints = KpointsData()
+                            kpoints.set_cell_from_structure(
+                                fleur_inp_data.get_structuredata()
+                            )
+                            kpoints.set_kpoints(
+                                raw_points, cartesian=False, weights=weights
+                            )
+                            kpoints.store()
+                            mod = FleurinpModifier(fleur_inp_data)
+                            mod.set_kpointsdata(
+                                kpoints,
+                                name="supercell_scaled_mesh",
+                                switch=True,
+                                kpoint_type="mesh",
+                            )
+                            fleur_inp_data = mod.freeze()
+                    except Exception as err:
+                        self.report(
+                            f"k-mesh scaling skipped ({err}); inpgen default kept"
+                        )
 
                 inputs["fleurinp"] = fleur_inp_data
 
