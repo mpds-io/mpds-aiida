@@ -32,6 +32,6 @@ calculations:
   phonons:
     parameters:
       supercell_matrix: [[1, 1, 0], [-1, 1, 0], [0, 0, 2]]
-      hexagonal_supercell_matrix: [[2, 0, 0], [0, 2, 0], [0, 0, 2]]
+      supercell_matrix_hex: [[2, 0, 0], [0, 2, 0], [0, 0, 2]]
       phonopy_parameters:
         WRITE_FORCE_CONSTANTS: true
